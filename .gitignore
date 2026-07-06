@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 data/database/*.db-journal
 ./project/venv
+.env
+.cache/
+.pytest_cache/

@@ -1,0 +1,9 @@
+{
+  "dataset_hash": "ba2b0607",
+  "created_at": "2026-07-06T12:23:18.892506+00:00",
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "chunk_size": 500,
+  "chunk_overlap": 100,
+  "documents": 26,
+  "chunks": 68
+}

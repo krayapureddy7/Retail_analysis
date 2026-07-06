@@ -6,3 +6,12 @@ streamlit
 scikit-learn
 mlflow
 joblib
+
+# Vector RAG dependencies
+faiss-cpu
+sentence-transformers
+python-dotenv
+
+# Testing
+pytest
+

@@ -31,6 +31,13 @@ from rag_chatbot import (
     test_groq_connection,
 )
 
+# --- Vector RAG (semantic) --------------------------------------------------
+try:
+    from vector_rag.pipeline import VectorRAGPipeline, PipelineResult
+    _VECTOR_RAG_AVAILABLE = True
+except ImportError:
+    _VECTOR_RAG_AVAILABLE = False
+
 
 st.set_page_config(
     page_title="Retail Demand Forecasting System",
@@ -61,6 +68,7 @@ SECTION_OPTIONS = [
     "🌍 Regional Trends",
     "🤖 ML Forecasting",
     "✨ GenAI Assistant",
+    "🧠 Semantic RAG",
 ]
 
 st.markdown(
@@ -230,7 +238,7 @@ selected_section = st.segmented_control(
 # ---------------- SIDEBAR: FILTERS + ML + ASSISTANT ----------------
 
 with st.sidebar:
-    is_genai_section = selected_section == "✨ GenAI Assistant"
+    is_genai_section = selected_section in {"✨ GenAI Assistant", "🧠 Semantic RAG"}
 
     if not is_genai_section:
         st.header("🎛️ Dashboard Filters")
@@ -325,7 +333,7 @@ with st.sidebar:
                 value=100,
                 step=10,
             )
-    else:
+    elif selected_section == "✨ GenAI Assistant":
         st.header("✨ GenAI Assistant")
         st.caption("Settings for the Inventory Assistant chat section.")
 
@@ -376,6 +384,74 @@ with st.sidebar:
                 step=20,
                 help="Lower token limits keep Groq usage smaller and answers shorter.",
             )
+
+    elif selected_section == "🧠 Semantic RAG":
+        st.header("🧠 Semantic RAG")
+        st.caption("FAISS + Sentence Transformers — versioned semantic retrieval.")
+
+        vrag_api_key = st.text_input(
+            "Groq API Key",
+            value=GROQ_API_KEY,
+            type="password",
+            key="vrag_groq_api_key",
+            help="Paste your Groq API key for AI-powered answers.",
+        )
+
+        if st.button("🔌 Test Groq", key="vrag_test_btn", use_container_width=True):
+            if "vrag_pipeline" in st.session_state and st.session_state.vrag_pipeline is not None:
+                ok, msg = st.session_state.vrag_pipeline.test_groq_connection(vrag_api_key.strip())
+                st.session_state["vrag_test_result"] = {"success": ok, "message": msg}
+
+        vrag_test = st.session_state.get("vrag_test_result")
+        if vrag_test:
+            if vrag_test["success"]:
+                st.success(vrag_test["message"])
+            else:
+                st.error(vrag_test["message"])
+
+        with st.expander("Advanced settings", expanded=False):
+            vrag_model = st.text_input(
+                "Groq Model",
+                value="llama-3.1-8b-instant",
+                key="vrag_model",
+            )
+            vrag_top_k = st.slider(
+                "Top-K Chunks",
+                min_value=1, max_value=10, value=5, step=1,
+                key="vrag_top_k",
+                help="Number of semantic chunks to retrieve per question.",
+            )
+            vrag_threshold = st.slider(
+                "Similarity Threshold",
+                min_value=0.0, max_value=1.0, value=0.0, step=0.05,
+                key="vrag_threshold",
+                help="Minimum cosine similarity to include a chunk (0 = all results).",
+            )
+            vrag_max_tokens = st.slider(
+                "Max Answer Tokens",
+                min_value=80, max_value=400, value=200, step=20,
+                key="vrag_max_tokens",
+            )
+
+        if st.button("🔄 Rebuild Index", key="vrag_rebuild_btn", use_container_width=True):
+            st.session_state.pop("vrag_pipeline", None)
+            st.session_state["vrag_force_rebuild"] = True
+            st.rerun()
+
+        # Ensure TF-IDF variables always exist (used in the GenAI section body)
+        use_groq = False
+        groq_api_key = GROQ_API_KEY
+        groq_model = DEFAULT_GROQ_MODEL
+        top_k_context = 3
+        max_answer_tokens = 160
+
+    else:
+        # Fallback defaults so variables exist when GenAI section is not active
+        use_groq = False
+        groq_api_key = GROQ_API_KEY
+        groq_model = DEFAULT_GROQ_MODEL
+        top_k_context = 3
+        max_answer_tokens = 160
 
 
 default_date_range = (df["date"].min().date(), df["date"].max().date())
@@ -1240,6 +1316,187 @@ elif selected_section == "✨ GenAI Assistant":
                 "contexts": retrieved_contexts,
             }
         )
+        st.rerun()
+
+
+# ---------------- SECTION: SEMANTIC RAG ----------------
+
+elif selected_section == "🧠 Semantic RAG":
+    if not _VECTOR_RAG_AVAILABLE:
+        st.error(
+            "**vector_rag package not available.** "
+            "Install dependencies with: `pip install faiss-cpu sentence-transformers`"
+        )
+        st.stop()
+
+    # ---- Load / build pipeline (cached in session_state) -------------------
+    if "vrag_pipeline" not in st.session_state or st.session_state.vrag_pipeline is None:
+        with st.spinner(
+            "🔍 Initializing Semantic RAG… "
+            "(first run downloads the embedding model ~33 MB)"
+        ):
+            try:
+                st.session_state.vrag_pipeline = VectorRAGPipeline()
+                st.session_state.pop("vrag_force_rebuild", None)
+            except Exception as exc:
+                st.error(f"Failed to initialize Semantic RAG: {exc}")
+                st.stop()
+
+    pipeline: VectorRAGPipeline = st.session_state.vrag_pipeline
+
+    # ---- Read sidebar values (defined in sidebar block above) ---------------
+    _vrag_api_key  = st.session_state.get("vrag_groq_api_key", GROQ_API_KEY)
+    _vrag_model    = st.session_state.get("vrag_model", "llama-3.1-8b-instant")
+    _vrag_top_k    = st.session_state.get("vrag_top_k", 5)
+    _vrag_threshold = st.session_state.get("vrag_threshold", 0.0)
+    _vrag_max_tokens = st.session_state.get("vrag_max_tokens", 200)
+
+    # ---- Version badge + manifest info -------------------------------------
+    manifest = pipeline.version_manager.get_manifest(pipeline.version)
+    v_col1, v_col2, v_col3, v_col4 = st.columns(4)
+    v_col1.metric("Index Version", pipeline.version, border=True)
+    v_col2.metric("Documents", manifest.get("documents", "—"), border=True)
+    v_col3.metric("Chunks", manifest.get("chunks", "—"), border=True)
+    v_col4.metric(
+        "Embedding Model",
+        manifest.get("embedding_model", "—").split("/")[-1],
+        border=True,
+    )
+    if pipeline.was_rebuilt:
+        st.success("✅ New index built from knowledge base.")
+    else:
+        st.info("⚡ Loaded existing FAISS index from cache — no rebuild needed.")
+
+    # ---- Chat window header ------------------------------------------------
+    st.markdown(
+        """
+        <div class="chat-header">
+          <div class="avatar">🧠</div>
+          <div>
+            <div class="title">Semantic RAG Assistant</div>
+            <div class="subtitle">FAISS · Sentence Transformers · Versioned vector index</div>
+          </div>
+          <span class="status-pill status-live">● Semantic Search</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # ---- Init chat history -------------------------------------------------
+    if "vrag_chat_messages" not in st.session_state:
+        st.session_state.vrag_chat_messages = [
+            {
+                "role": "assistant",
+                "content": (
+                    "Hi 👋 I'm your **Semantic RAG Assistant** powered by FAISS vector search. "
+                    "I retrieve answers from the knowledge base using semantic similarity — "
+                    "not keyword matching. Ask me about inventory policy, stockouts, overstock, "
+                    "suppliers, promotions, holidays, or forecasting best practices."
+                ),
+                "chunks": [],
+            }
+        ]
+
+    # ---- Scrollable chat window --------------------------------------------
+    vrag_chat_window = st.container(height=440, border=True)
+    with vrag_chat_window:
+        for msg in st.session_state.vrag_chat_messages:
+            avatar = ASSISTANT_AVATAR if msg["role"] == "assistant" else USER_AVATAR
+            with st.chat_message(msg["role"], avatar=avatar):
+                st.markdown(msg["content"])
+                if msg["role"] == "assistant" and msg.get("chunks"):
+                    with st.popover(
+                        f"📚 {len(msg['chunks'])} semantic sources",
+                        use_container_width=False,
+                    ):
+                        import pandas as _pd
+                        chunk_rows = [
+                            {
+                                "Rank": i + 1,
+                                "Score": round(c["score"], 4),
+                                "Source": c["source"],
+                                "Chunk ID": c["chunk_id"],
+                                "Text": c["text"][:200] + "…" if len(c["text"]) > 200 else c["text"],
+                            }
+                            for i, c in enumerate(msg["chunks"])
+                        ]
+                        st.dataframe(
+                            _pd.DataFrame(chunk_rows),
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+
+    # ---- Quick-prompt chips ------------------------------------------------
+    vrag_prompts = [
+        "What is the stockout safety stock policy?",
+        "How should I plan for Black Friday?",
+        "What are supplier lead times?",
+        "Explain the ABC classification system",
+    ]
+    vchip_cols = st.columns(len(vrag_prompts) + 1)
+    for vcol, vprompt in zip(vchip_cols[:-1], vrag_prompts):
+        if vcol.button(vprompt, use_container_width=True, key=f"vchip_{vprompt[:20]}"):
+            st.session_state.vrag_pending_prompt = vprompt
+            st.rerun()
+    if vchip_cols[-1].button("🗑️ Clear", use_container_width=True, key="vrag_clear"):
+        st.session_state.vrag_chat_messages = [
+            {
+                "role": "assistant",
+                "content": "Chat cleared. Ask a new question about inventory or retail operations.",
+                "chunks": [],
+            }
+        ]
+        st.rerun()
+
+    # ---- Input -------------------------------------------------------------
+    vrag_typed = st.chat_input("Ask a semantic inventory question…", key="vrag_chat_input")
+    vrag_question = st.session_state.pop("vrag_pending_prompt", None) or vrag_typed
+
+    if vrag_question:
+        vrag_history = [
+            {"role": m["role"], "content": m["content"]}
+            for m in st.session_state.vrag_chat_messages
+            if m["role"] in {"user", "assistant"}
+        ]
+        st.session_state.vrag_chat_messages.append(
+            {"role": "user", "content": vrag_question, "chunks": []}
+        )
+
+        with st.spinner("🔍 Searching vectors and generating answer…"):
+            try:
+                vrag_result: PipelineResult = pipeline.ask(
+                    question=vrag_question,
+                    api_key=_vrag_api_key,
+                    chat_history=vrag_history,
+                    top_k=_vrag_top_k,
+                    threshold=_vrag_threshold,
+                    model=_vrag_model,
+                    max_tokens=_vrag_max_tokens,
+                )
+                serialized_chunks = [
+                    {
+                        "text":     c.text,
+                        "score":    c.score,
+                        "source":   c.source,
+                        "chunk_id": c.chunk_id,
+                    }
+                    for c in vrag_result.chunks
+                ]
+                st.session_state.vrag_chat_messages.append(
+                    {
+                        "role":    "assistant",
+                        "content": vrag_result.answer,
+                        "chunks":  serialized_chunks,
+                    }
+                )
+            except Exception as exc:
+                st.session_state.vrag_chat_messages.append(
+                    {
+                        "role":    "assistant",
+                        "content": f"⚠️ Error: {exc}",
+                        "chunks":  [],
+                    }
+                )
         st.rerun()
 
 
