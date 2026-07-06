@@ -1,0 +1,4 @@
+model,Accuracy,Precision,Recall,F1 Score
+Logistic Regression,0.4775,0.4607,0.4775,0.4686
+Random Forest Classifier,0.4796,0.4626,0.4796,0.4706
+Gradient Boosting Classifier,0.4765,0.4597,0.4765,0.4678

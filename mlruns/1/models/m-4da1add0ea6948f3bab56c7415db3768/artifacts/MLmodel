@@ -1,0 +1,22 @@
+artifact_path: file:///C:/Users/kalya/Downloads/Project_SL/Project/project/mlruns/1/models/m-4da1add0ea6948f3bab56c7415db3768/artifacts
+flavors:
+  python_function:
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.sklearn
+    model_path: model.pkl
+    predict_fn: predict
+    python_version: 3.11.7
+  sklearn:
+    code: null
+    pickled_model: model.pkl
+    serialization_format: cloudpickle
+    sklearn_version: 1.4.2
+mlflow_version: 3.3.1
+model_id: m-4da1add0ea6948f3bab56c7415db3768
+model_size_bytes: 419
+model_uuid: m-4da1add0ea6948f3bab56c7415db3768
+prompts: null
+run_id: 7025b198fbcc4f0d8db416e0a03e40dd
+utc_time_created: '2026-07-06 01:08:42.748465'
