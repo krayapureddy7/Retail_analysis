@@ -6,3 +6,7 @@ data/database/*.db-journal
 .env
 .cache/
 .pytest_cache/
+
+# Model files too large for GitHub (>100MB limit)
+models/best_classification_model.pkl
+mlruns/**/model.pkl
